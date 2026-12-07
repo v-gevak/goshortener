@@ -7,7 +7,6 @@ import (
 	"net/http"
 
 	"github.com/v-gevak/goshortener/internal/apperrors"
-	"github.com/v-gevak/goshortener/internal/auth"
 	"github.com/v-gevak/goshortener/internal/dto"
 	"github.com/v-gevak/goshortener/internal/logger"
 )
@@ -24,7 +23,10 @@ func (h *Handler) Shorten(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID, _ := auth.UserID(r.Context())
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
 
 	shortURL, err := h.service.Shorten(r.Context(), string(body), userID)
 	status := http.StatusCreated
@@ -62,7 +64,10 @@ func (h *Handler) ShortenJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID, _ := auth.UserID(r.Context())
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
 
 	shortURL, err := h.service.Shorten(r.Context(), request.URL, userID)
 	status := http.StatusCreated
@@ -109,7 +114,10 @@ func (h *Handler) ShortenBatch(w http.ResponseWriter, r *http.Request) {
 		originalURLs[i] = item.OriginalURL
 	}
 
-	userID, _ := auth.UserID(r.Context())
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
 
 	shortURLs, err := h.service.ShortenBatch(r.Context(), originalURLs, userID)
 	if err != nil {

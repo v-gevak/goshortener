@@ -31,6 +31,9 @@ func errorResponse(err error) (int, string) {
 	if errors.Is(err, apperrors.ErrNotFound) {
 		return http.StatusNotFound, http.StatusText(http.StatusNotFound)
 	}
+	if errors.Is(err, apperrors.ErrDeleted) {
+		return http.StatusGone, http.StatusText(http.StatusGone)
+	}
 
 	return http.StatusInternalServerError,
 		http.StatusText(http.StatusInternalServerError)

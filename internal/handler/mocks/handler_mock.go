@@ -42,6 +42,44 @@ func (m *MockURLService) EXPECT() *MockURLServiceMockRecorder {
 	return m.recorder
 }
 
+// DeleteByKeys mocks base method.
+func (m *MockURLService) DeleteByKeys(ctx context.Context, data map[string][]string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteByKeys", ctx, data)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteByKeys indicates an expected call of DeleteByKeys.
+func (mr *MockURLServiceMockRecorder) DeleteByKeys(ctx, data any) *MockURLServiceDeleteByKeysCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteByKeys", reflect.TypeOf((*MockURLService)(nil).DeleteByKeys), ctx, data)
+	return &MockURLServiceDeleteByKeysCall{Call: call}
+}
+
+// MockURLServiceDeleteByKeysCall wrap *gomock.Call
+type MockURLServiceDeleteByKeysCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockURLServiceDeleteByKeysCall) Return(arg0 error) *MockURLServiceDeleteByKeysCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockURLServiceDeleteByKeysCall) Do(f func(context.Context, map[string][]string) error) *MockURLServiceDeleteByKeysCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockURLServiceDeleteByKeysCall) DoAndReturn(f func(context.Context, map[string][]string) error) *MockURLServiceDeleteByKeysCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // Expand mocks base method.
 func (m *MockURLService) Expand(ctx context.Context, key string) (string, error) {
 	m.ctrl.T.Helper()

@@ -31,6 +31,7 @@ func New(h *handler.Handler, log Logger, signer *auth.Signer) http.Handler {
 
 		r.Route("/user", func(r chi.Router) {
 			r.Get("/urls", h.ExpandBatchByUser)
+			r.Delete("/urls", h.DeleteByKeys)
 		})
 		r.Route("/shorten", func(r chi.Router) {
 			r.Post("/", h.ShortenJSON)

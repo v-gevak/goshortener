@@ -21,6 +21,7 @@ type URLStore interface {
 	SetBatchIfAbsent(ctx context.Context, originalURLs []string, userID string) ([]*entity.URL, error)
 	Get(ctx context.Context, key string) (*entity.URL, error)
 	GetBatchByUser(ctx context.Context, userID string) ([]*entity.URL, error)
+	DeleteByKeys(ctx context.Context, data map[string][]string) error
 	Ping(ctx context.Context) error
 }
 
@@ -120,6 +121,15 @@ func (s *Service) ExpandBatchByUser(ctx context.Context, userID string) ([]UserU
 	}
 
 	return urls, nil
+}
+
+func (s *Service) DeleteByKeys(ctx context.Context, data map[string][]string) error {
+	err := s.store.DeleteByKeys(ctx, data)
+	if err != nil {
+		return err
+	}
+
+	return nil
 }
 
 func (s *Service) Ping(ctx context.Context) error {

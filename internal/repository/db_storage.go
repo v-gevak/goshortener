@@ -43,11 +43,13 @@ func newDBStorage(ctx context.Context, dsn string) (*dbStorage, error) {
 }
 
 func (s *dbStorage) Get(ctx context.Context, key string) (*entity.URL, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT short_key, original_url, COALESCE(user_id, '') AS user_id FROM links WHERE short_key = $1`, key)
+	row := s.db.QueryRowContext(ctx, `SELECT short_key, original_url, COALESCE(user_id, '') AS user_id,
+		deleted_at IS NOT NULL AS deleted FROM links WHERE short_key = $1`, key)
 
 	e := new(entity.URL)
+	var deleted bool
 
-	err := row.Scan(&e.Key, &e.Original, &e.UserID)
+	err := row.Scan(&e.Key, &e.Original, &e.UserID, &deleted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, apperrors.ErrNotFound
 	}
@@ -55,12 +57,15 @@ func (s *dbStorage) Get(ctx context.Context, key string) (*entity.URL, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot find URL by short key: %w", err)
 	}
+	if deleted {
+		return nil, apperrors.ErrDeleted
+	}
 
 	return e, nil
 }
 
 func (s *dbStorage) GetBatchByUser(ctx context.Context, userID string) ([]*entity.URL, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT short_key, original_url, COALESCE(user_id, '') AS user_id FROM links WHERE user_id = $1`, userID)
+	rows, err := s.db.QueryContext(ctx, `SELECT short_key, original_url, COALESCE(user_id, '') AS user_id FROM links WHERE user_id = $1 AND deleted_at IS NULL`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("cannot find URLs by user_id: %w", err)
 	}
@@ -122,6 +127,32 @@ func (s *dbStorage) SetBatchIfAbsent(ctx context.Context, originalURLs []string,
 	}
 
 	return result, nil
+}
+
+func (s *dbStorage) DeleteByKeys(ctx context.Context, data map[string][]string) error {
+	var userIDs, keys []string
+	for userID, shortKeys := range data {
+		for _, shortKey := range shortKeys {
+			userIDs = append(userIDs, userID)
+			keys = append(keys, shortKey)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE links AS l
+		SET deleted_at = now()
+		FROM unnest($1::text[], $2::text[]) AS batch(user_id, short_key)
+		WHERE l.user_id = batch.user_id
+		  AND l.short_key = batch.short_key
+		  AND l.deleted_at IS NULL`, userIDs, keys)
+	if err != nil {
+		return fmt.Errorf("cannot execute delete by keys: %w", err)
+	}
+
+	return nil
 }
 
 func (s *dbStorage) Ping(ctx context.Context) error {

@@ -13,6 +13,7 @@ type storage interface {
 	GetBatchByUser(ctx context.Context, userID string) ([]*entity.URL, error)
 	SetIfAbsent(ctx context.Context, originalURL, userID string) (*entity.URL, error)
 	SetBatchIfAbsent(ctx context.Context, originalURLs []string, userID string) ([]*entity.URL, error)
+	DeleteByKeys(ctx context.Context, data map[string][]string) error
 	Ping(ctx context.Context) error
 	Close() error
 }
@@ -59,6 +60,10 @@ func (s *Store) SetIfAbsent(ctx context.Context, originalURL, userID string) (*e
 
 func (s *Store) SetBatchIfAbsent(ctx context.Context, originalURLs []string, userID string) ([]*entity.URL, error) {
 	return s.storage.SetBatchIfAbsent(ctx, originalURLs, userID)
+}
+
+func (s *Store) DeleteByKeys(ctx context.Context, data map[string][]string) error {
+	return s.storage.DeleteByKeys(ctx, data)
 }
 
 func (s *Store) Ping(ctx context.Context) error {

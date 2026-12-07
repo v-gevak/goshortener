@@ -1,11 +1,13 @@
 package repository
 
 import (
+	"database/sql/driver"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/v-gevak/goshortener/internal/apperrors"
@@ -46,7 +48,7 @@ func TestFileStorage_GetBatchByUser(t *testing.T) {
 	}
 }
 
-const findByKey = "SELECT short_key, original_url, COALESCE(user_id, '') AS user_id FROM links WHERE short_key = $1"
+const findByKey = "SELECT short_key, original_url, COALESCE(user_id, '') AS user_id, deleted_at IS NOT NULL AS deleted FROM links WHERE short_key = $1"
 const nextID = "SELECT nextval(pg_get_serial_sequence('links', 'id'))"
 const insertURL = "INSERT INTO links (id, short_key, original_url, user_id) VALUES ($1, $2, $3, NULLIF($4, '')) ON CONFLICT (original_url) DO NOTHING RETURNING short_key, original_url"
 const firstUserID = "user-1"
@@ -70,7 +72,59 @@ func expectConflict(mock sqlmock.Sqlmock, id int64, attemptedKey, existingKey, o
 
 func expectGet(mock sqlmock.Sqlmock, key, original, userID string) {
 	mock.ExpectQuery(findByKey).WithArgs(key).
-		WillReturnRows(sqlmock.NewRows([]string{"short_key", "original_url", "user_id"}).AddRow(key, original, userID))
+		WillReturnRows(sqlmock.NewRows([]string{"short_key", "original_url", "user_id", "deleted"}).AddRow(key, original, userID, false))
+}
+
+func TestDBStorageGetDeletedURL(t *testing.T) {
+	db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		assert.NoError(t, db.Close())
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	const key = "10000"
+	mock.ExpectQuery(findByKey).WithArgs(key).
+		WillReturnRows(sqlmock.NewRows([]string{"short_key", "original_url", "user_id", "deleted"}).
+			AddRow(key, "https://example.com", firstUserID, true))
+	mock.ExpectClose()
+
+	store := &dbStorage{db: db}
+	url, err := store.Get(t.Context(), key)
+	assert.ErrorIs(t, err, apperrors.ErrDeleted)
+	assert.Nil(t, url)
+}
+
+type textArrayConverter struct{}
+
+func (textArrayConverter) ConvertValue(value any) (driver.Value, error) {
+	if values, ok := value.([]string); ok {
+		return pgtype.NewMap().Encode(pgtype.TextArrayOID, pgtype.TextFormatCode, values, nil)
+	}
+	return driver.DefaultParameterConverter.ConvertValue(value)
+}
+
+func TestDBStorageDeleteByKeysExecutesOneUpdate(t *testing.T) {
+	db, mock, err := sqlmock.New(
+		sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual),
+		sqlmock.ValueConverterOption(textArrayConverter{}),
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		assert.NoError(t, db.Close())
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	mock.ExpectExec(`UPDATE links AS l SET deleted_at = now()
+		FROM unnest($1::text[], $2::text[]) AS batch(user_id, short_key)
+		WHERE l.user_id = batch.user_id AND l.short_key = batch.short_key AND l.deleted_at IS NULL`).
+		WithArgs([]byte("{user-1,user-1}"), []byte("{10000,10001}")).
+		WillReturnResult(sqlmock.NewResult(0, 2))
+	mock.ExpectClose()
+
+	store := &dbStorage{db: db}
+	require.NoError(t, store.DeleteByKeys(t.Context(), map[string][]string{firstUserID: {"10000", "10001"}}))
+	require.NoError(t, store.DeleteByKeys(t.Context(), map[string][]string{secondUserID: {}}))
 }
 
 func TestStorage(t *testing.T) {

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/v-gevak/goshortener/internal/auth"
 	"github.com/v-gevak/goshortener/internal/dto"
 	"github.com/v-gevak/goshortener/internal/logger"
 )
@@ -23,10 +22,8 @@ func (h *Handler) Expand(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) ExpandBatchByUser(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	userID, ok := auth.UserID(r.Context())
-
+	userID, ok := requireUserID(w, r)
 	if !ok {
-		http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
 		return
 	}
 

@@ -13,6 +13,7 @@ type URLService interface {
 	ShortenBatch(ctx context.Context, originalURLs []string, userID string) ([]string, error)
 	Expand(ctx context.Context, key string) (string, error)
 	ExpandBatchByUser(ctx context.Context, userID string) ([]service.UserURL, error)
+	DeleteByKeys(ctx context.Context, data map[string][]string) error
 	Ping(ctx context.Context) error
 }
 
@@ -22,13 +23,19 @@ type Logger interface {
 }
 
 type Handler struct {
-	service URLService
-	log     Logger
+	service    URLService
+	log        Logger
+	deleteChan chan deleteJob
 }
 
 func New(s URLService, log Logger) *Handler {
-	return &Handler{
-		service: s,
-		log:     log,
+	h := &Handler{
+		service:    s,
+		log:        log,
+		deleteChan: make(chan deleteJob, deleteQueueSize),
 	}
+
+	go h.deleteWorker()
+
+	return h
 }
