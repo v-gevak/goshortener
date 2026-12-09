@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"sync"
 
 	"github.com/v-gevak/goshortener/internal/logger"
 	"github.com/v-gevak/goshortener/internal/service"
@@ -25,7 +26,9 @@ type Logger interface {
 type Handler struct {
 	service    URLService
 	log        Logger
-	deleteChan chan deleteJob
+	deleteMu   sync.Mutex
+	deleteChan chan deleteJob // nil after Close stops accepting jobs
+	deleteDone chan struct{}
 }
 
 func New(s URLService, log Logger) *Handler {
@@ -33,9 +36,21 @@ func New(s URLService, log Logger) *Handler {
 		service:    s,
 		log:        log,
 		deleteChan: make(chan deleteJob, deleteQueueSize),
+		deleteDone: make(chan struct{}),
 	}
 
-	go h.deleteWorker()
+	go h.deleteWorker(h.deleteChan)
 
 	return h
+}
+
+func (h *Handler) Close() {
+	h.deleteMu.Lock()
+	if h.deleteChan != nil {
+		close(h.deleteChan)
+		h.deleteChan = nil
+	}
+	h.deleteMu.Unlock()
+
+	<-h.deleteDone
 }

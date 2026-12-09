@@ -35,17 +35,28 @@ func (h *Handler) DeleteByKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var ShortKeys dto.DeleteURLsByKeysRequest
-	if err := json.Unmarshal(body, &ShortKeys); err != nil || ShortKeys == nil {
+	var shortKeys dto.DeleteURLsByKeysRequest
+	if err := json.Unmarshal(body, &shortKeys); err != nil || shortKeys == nil {
 		h.writeError(w, apperrors.NewValidationError("", "expected a JSON array of strings"))
 		return
 	}
 
-	select {
-	case h.deleteChan <- deleteJob{UserID: userID, ShortKeys: ShortKeys}:
+	if h.enqueueDelete(deleteJob{UserID: userID, ShortKeys: shortKeys}) {
 		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+}
+
+func (h *Handler) enqueueDelete(job deleteJob) bool {
+	h.deleteMu.Lock()
+	defer h.deleteMu.Unlock()
+
+	select {
+	case h.deleteChan <- job:
+		return true
 	default:
-		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+		return false
 	}
 }
 
@@ -57,22 +68,25 @@ func (h *Handler) deleteURLs(data map[string][]string) {
 	}
 }
 
-func (h *Handler) deleteWorker() {
+func (h *Handler) deleteWorker(jobs <-chan deleteJob) {
+	defer close(h.deleteDone)
 	ticker := time.NewTicker(deleteFlushPeriod)
+	defer ticker.Stop()
 	data := make(map[string][]string)
 
 	defer func() {
 		if value := recover(); value != nil {
 			h.log.Error("URL deletion panicked", logger.String("panic", fmt.Sprint(value)))
 		}
-
-		ticker.Stop()
 	}()
 
 	for {
 		select {
-		case job, ok := <-h.deleteChan:
+		case job, ok := <-jobs:
 			if !ok {
+				if len(data) > 0 {
+					h.deleteURLs(data)
+				}
 				return
 			}
 			if len(job.ShortKeys) > 0 {

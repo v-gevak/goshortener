@@ -59,7 +59,6 @@ func issueUserCookie(w http.ResponseWriter, signer *auth.Signer) (string, error)
 		Path:     "/",
 		Expires:  token.ExpiresAt,
 		HttpOnly: true,
-		Secure:   true,
 	})
 	return token.UserID, nil
 }

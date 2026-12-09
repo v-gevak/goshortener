@@ -136,7 +136,7 @@ func TestDeleteWorkerFlushesOnTick(t *testing.T) {
 		)
 
 		h := New(svc, log)
-		defer close(h.deleteChan)
+		defer h.Close()
 		h.deleteChan <- deleteJob{UserID: "owner"}
 		synctest.Wait()
 		time.Sleep(deleteFlushPeriod)
@@ -154,5 +154,26 @@ func TestDeleteWorkerFlushesOnTick(t *testing.T) {
 		}
 		time.Sleep(deleteFlushPeriod)
 		synctest.Wait()
+	})
+}
+
+func TestHandlerCloseFlushesAndRejectsNewDeletes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		svc := mocks.NewMockURLService(ctrl)
+		svc.EXPECT().DeleteByKeys(gomock.Any(), map[string][]string{"owner": {"abc"}}).Return(nil)
+
+		h := New(svc, mocks.NewMockLogger(ctrl))
+		h.deleteChan <- deleteJob{UserID: "owner", ShortKeys: []string{"abc"}}
+		h.Close()
+		h.Close()
+
+		ctx := auth.WithUserID(t.Context(), "owner")
+		request := httptest.NewRequestWithContext(ctx, http.MethodDelete, "/api/user/urls", strings.NewReader(`["def"]`))
+		response := httptest.NewRecorder()
+		h.DeleteByKeys(response, request)
+		if response.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want %d", response.Code, http.StatusServiceUnavailable)
+		}
 	})
 }

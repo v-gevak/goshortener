@@ -46,11 +46,7 @@ func run() error {
 
 	signer, err := auth.NewSigner(cfg.AuthSettings.SigningKey)
 	if err != nil {
-		log.Error(
-			"cannot create signer",
-			logger.Error(err),
-			logger.String("AUTH_SIGNING_KEY", cfg.AuthSettings.SigningKey),
-		)
+		log.Error("cannot create signer", logger.Error(err))
 		return err
 	}
 
@@ -84,7 +80,6 @@ func run() error {
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(stop)
 
 	serverErr := make(chan error, 1)
 	go func() {
@@ -93,21 +88,23 @@ func run() error {
 	}()
 
 	select {
-	case err := <-serverErr:
+	case err = <-serverErr:
 		if errors.Is(err, http.ErrServerClosed) {
-			return nil
+			err = nil
 		}
-		log.Error("HTTP server failed", logger.Error(err))
-		return err
 	case <-stop:
 	}
+	signal.Stop(stop)
 
 	log.Info("Shutting down server...")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	err = errors.Join(err, server.Shutdown(ctx))
+	cancel()
 
-	if err := server.Shutdown(ctx); err != nil {
-		log.Error("Failed to shutdown server", logger.Error(err))
+	h.Close()
+
+	if err != nil {
+		log.Error("HTTP server stopped with an error", logger.Error(err))
 		return err
 	}
 

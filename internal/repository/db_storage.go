@@ -83,8 +83,7 @@ func (s *dbStorage) GetBatchByUser(ctx context.Context, userID string) ([]*entit
 		entities = append(entities, e)
 	}
 
-	err = rows.Err()
-	if err != nil && err != sql.ErrNoRows {
+	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("cannot find URLs by user_id: %w", err)
 	}
 
