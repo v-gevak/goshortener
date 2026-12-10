@@ -23,7 +23,12 @@ func (h *Handler) Shorten(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	shortURL, err := h.service.Shorten(r.Context(), string(body))
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+
+	shortURL, err := h.service.Shorten(r.Context(), string(body), userID)
 	status := http.StatusCreated
 	switch {
 	case errors.Is(err, apperrors.ErrConflict):
@@ -59,7 +64,12 @@ func (h *Handler) ShortenJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	shortURL, err := h.service.Shorten(r.Context(), request.URL)
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+
+	shortURL, err := h.service.Shorten(r.Context(), request.URL, userID)
 	status := http.StatusCreated
 	switch {
 	case errors.Is(err, apperrors.ErrConflict):
@@ -104,7 +114,12 @@ func (h *Handler) ShortenBatch(w http.ResponseWriter, r *http.Request) {
 		originalURLs[i] = item.OriginalURL
 	}
 
-	shortURLs, err := h.service.ShortenBatch(r.Context(), originalURLs)
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+
+	shortURLs, err := h.service.ShortenBatch(r.Context(), originalURLs, userID)
 	if err != nil {
 		h.writeError(w, err)
 		return

@@ -34,6 +34,12 @@ func TestHandler_expand(t *testing.T) {
 			expectedStatusCode: http.StatusNotFound,
 			expectedLocation:   "",
 		},
+		{
+			name:               "should return 410 when url deleted",
+			key:                "deleted1",
+			serviceErr:         apperrors.ErrDeleted,
+			expectedStatusCode: http.StatusGone,
+		},
 	}
 
 	for _, tt := range tests {

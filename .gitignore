@@ -27,3 +27,5 @@ vendor/
 .vscode
 
 *storage.jsonl
+
+*.env

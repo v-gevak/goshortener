@@ -8,6 +8,7 @@ import (
 var (
 	ErrConflict = errors.New("originalURL already exists")
 	ErrNotFound = errors.New("url not found")
+	ErrDeleted  = errors.New("url deleted")
 )
 
 type ValidationError struct {

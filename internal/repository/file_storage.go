@@ -18,11 +18,12 @@ import (
 )
 
 type fileStorage struct {
-	file       *os.File
-	filePath   string
-	fileReader *bufio.Reader
-	lastID     int64
-	mux        sync.Mutex
+	file        *os.File
+	filePath    string
+	fileReader  *bufio.Reader
+	lastID      int64
+	deletedKeys map[string]bool
+	mux         sync.Mutex
 }
 
 func newFileStorage(filePath string) (*fileStorage, error) {
@@ -33,11 +34,12 @@ func newFileStorage(filePath string) (*fileStorage, error) {
 	}
 
 	store := &fileStorage{
-		filePath:   filePath,
-		fileReader: bufio.NewReader(file),
-		file:       file,
+		filePath:    filePath,
+		fileReader:  bufio.NewReader(file),
+		file:        file,
+		deletedKeys: make(map[string]bool),
 	}
-	if err := store.restoreLastID(); err != nil {
+	if err := store.restoreState(); err != nil {
 		file.Close()
 		return nil, err
 	}
@@ -50,33 +52,44 @@ type Item struct {
 	ID          int64  `json:"id"`
 	ShortURL    string `json:"short_url"`
 	OriginalURL string `json:"original_url"`
+	UserID      string `json:"user_id,omitempty"`
+	Deleted     bool   `json:"deleted,omitempty"`
 }
 
-func (s *fileStorage) restoreLastID() error {
+func (s *fileStorage) restoreState() error {
 	for {
-		line, err := s.fileReader.ReadBytes('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return err
-		}
-		if len(line) == 0 {
-			return nil
-		}
-
-		var item Item
-		if err := json.Unmarshal(line, &item); err != nil {
-			return err
-		}
-		s.lastID = item.ID
-
+		item, err := s.readItem()
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
+		if err != nil {
+			return err
+		}
+		if item.Deleted {
+			s.deletedKeys[item.ShortURL] = true
+		} else {
+			s.lastID = item.ID
+		}
 	}
+}
+
+func (s *fileStorage) readItem() (Item, error) {
+	var item Item
+	line, err := s.fileReader.ReadBytes('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || len(line) == 0) {
+		return item, err
+	}
+	err = json.Unmarshal(line, &item)
+	return item, err
 }
 
 func (s *fileStorage) Get(_ context.Context, key string) (*entity.URL, error) {
 	s.mux.Lock()
 	defer s.mux.Unlock()
+
+	if s.deletedKeys[key] {
+		return nil, apperrors.ErrDeleted
+	}
 
 	item, err := s.findItem(func(item Item) bool {
 		return item.ShortURL == key
@@ -86,7 +99,50 @@ func (s *fileStorage) Get(_ context.Context, key string) (*entity.URL, error) {
 		return nil, err
 	}
 
-	return &entity.URL{Key: item.ShortURL, Original: item.OriginalURL}, nil
+	return &entity.URL{Key: item.ShortURL, Original: item.OriginalURL, UserID: item.UserID}, nil
+}
+
+func (s *fileStorage) GetBatchByUser(ctx context.Context, userID string) ([]*entity.URL, error) {
+	s.mux.Lock()
+	defer s.mux.Unlock()
+
+	if _, err := s.file.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	s.fileReader.Reset(s.file)
+
+	var entities []*entity.URL
+
+	for {
+		line, err := s.fileReader.ReadBytes('\n')
+		isEOF := errors.Is(err, io.EOF)
+		if err != nil && !isEOF {
+			return nil, err
+		}
+
+		if isEOF && len(line) == 0 {
+			break
+		}
+
+		var item Item
+
+		if err := json.Unmarshal(line, &item); err != nil {
+			return nil, err
+		}
+
+		if item.UserID == userID && !s.deletedKeys[item.ShortURL] {
+			entities = append(
+				entities,
+				&entity.URL{Key: item.ShortURL, Original: item.OriginalURL, UserID: item.UserID},
+			)
+		}
+
+		if isEOF {
+			break
+		}
+	}
+
+	return entities, nil
 }
 
 func (s *fileStorage) findItem(match func(item Item) bool) (*Item, error) {
@@ -116,7 +172,7 @@ func (s *fileStorage) findItem(match func(item Item) bool) (*Item, error) {
 	}
 }
 
-func (s *fileStorage) SetIfAbsent(_ context.Context, originalURL string) (*entity.URL, error) {
+func (s *fileStorage) SetIfAbsent(_ context.Context, originalURL, userID string) (*entity.URL, error) {
 	s.mux.Lock()
 	defer s.mux.Unlock()
 
@@ -125,7 +181,7 @@ func (s *fileStorage) SetIfAbsent(_ context.Context, originalURL string) (*entit
 	})
 
 	if err == nil {
-		return &entity.URL{Key: item.ShortURL, Original: item.OriginalURL}, apperrors.ErrConflict
+		return &entity.URL{Key: item.ShortURL, Original: item.OriginalURL, UserID: item.UserID}, apperrors.ErrConflict
 	}
 
 	if !errors.Is(err, apperrors.ErrNotFound) {
@@ -138,6 +194,7 @@ func (s *fileStorage) SetIfAbsent(_ context.Context, originalURL string) (*entit
 		ID:          id,
 		ShortURL:    base62.EncodeID(id),
 		OriginalURL: originalURL,
+		UserID:      userID,
 	}
 
 	data, err := json.Marshal(item)
@@ -149,10 +206,10 @@ func (s *fileStorage) SetIfAbsent(_ context.Context, originalURL string) (*entit
 	}
 	s.lastID = id
 
-	return &entity.URL{Key: item.ShortURL, Original: item.OriginalURL}, nil
+	return &entity.URL{Key: item.ShortURL, Original: item.OriginalURL, UserID: item.UserID}, nil
 }
 
-func (s *fileStorage) SetBatchIfAbsent(_ context.Context, originalURLs []string) ([]*entity.URL, error) {
+func (s *fileStorage) SetBatchIfAbsent(_ context.Context, originalURLs []string, userID string) ([]*entity.URL, error) {
 	s.mux.Lock()
 	defer s.mux.Unlock()
 
@@ -187,13 +244,13 @@ func (s *fileStorage) SetBatchIfAbsent(_ context.Context, originalURLs []string)
 		item, exists := existing[originalURL]
 		if !exists {
 			nextID++
-			item = Item{ID: nextID, ShortURL: base62.EncodeID(nextID), OriginalURL: originalURL}
+			item = Item{ID: nextID, ShortURL: base62.EncodeID(nextID), OriginalURL: originalURL, UserID: userID}
 			if err := json.MarshalEncode(encoder, item); err != nil {
 				return nil, err
 			}
 			existing[originalURL] = item
 		}
-		result[i] = &entity.URL{Key: item.ShortURL, Original: item.OriginalURL}
+		result[i] = &entity.URL{Key: item.ShortURL, Original: item.OriginalURL, UserID: item.UserID}
 	}
 
 	if buffer.Len() == 0 {
@@ -236,6 +293,74 @@ func appendRecords(file *os.File, data []byte) error {
 		return err
 	}
 
+	return nil
+}
+
+func (s *fileStorage) DeleteByKeys(ctx context.Context, data map[string][]string) error {
+	s.mux.Lock()
+	defer s.mux.Unlock()
+
+	type ownedKey struct{ userID, shortKey string }
+	pending := make(map[ownedKey]struct{})
+	for userID, keys := range data {
+		if userID == "" {
+			continue
+		}
+		for _, key := range keys {
+			if !s.deletedKeys[key] {
+				pending[ownedKey{userID: userID, shortKey: key}] = struct{}{}
+			}
+		}
+	}
+
+	if len(pending) == 0 {
+		return nil
+	}
+
+	if _, err := s.file.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	s.fileReader.Reset(s.file)
+
+	var buffer bytes.Buffer
+	encoder := jsontext.NewEncoder(&buffer)
+	var deleted []string
+	for len(pending) > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		item, err := s.readItem()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		key := ownedKey{userID: item.UserID, shortKey: item.ShortURL}
+		if _, ok := pending[key]; !ok {
+			continue
+		}
+
+		item.Deleted = true
+		if err := json.MarshalEncode(encoder, item); err != nil {
+			return err
+		}
+		deleted = append(deleted, item.ShortURL)
+		delete(pending, key)
+	}
+
+	if len(deleted) == 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := appendRecords(s.file, buffer.Bytes()); err != nil {
+		return err
+	}
+	for _, key := range deleted {
+		s.deletedKeys[key] = true
+	}
 	return nil
 }
 
